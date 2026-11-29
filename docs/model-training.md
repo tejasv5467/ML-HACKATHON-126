@@ -1,27 +1,30 @@
 # Model training and Bayesian optimisation
 
-This work package ports the existing development experiment from [PathSnap-ML-Hackathon at 8eca2a2152a6557870ae4e9a11bee8c92dcca6f3](https://github.com/tejasv5467/PathSnap-ML-Hackathon/tree/8eca2a2152a6557870ae4e9a11bee8c92dcca6f3). The recorded statistics are imported results, not a new training run on this repository. No reserved evaluator data are used.
+This note describes the training and tuning workflow in this repository. Recorded statistics are imported development results; they are not a new training run. No reserved evaluator data are used for development.
 
-## Integration contract
+## Data preparation contract
 
-The EDA owner provides `pathsnap_real_preprocessing.py`, exporting `read_table`, `candidate_features`, `prepare_trip`, and `prepare`. The training module preserves the previous entry points by delegating preparation to that module. The default root is the working directory. The cache contains `data/processed/train.npz` and `student_test.npz`. Both partitions hold X (fixes × 5 × 7), y (fixes × 5, binary nearest-reference proxy), group (one trip identifier per fix), ids, from_node and to_node (fixes × 5). The feature order must match FEATURES in the training module. There are 80 train and 10 student-test trips with disjoint IDs. All-negative candidate groups are allowed when the reference arc is missing from the candidates.
+`pathsnap_real_training.py` owns the real-data preparation and candidate-feature pipeline. It reads the four whitespace-delimited files per trip, filters invalid GPS observations, stably sorts observations by timestamp, projects coordinates to a local UTM zone, selects five nearby directed road segments, and computes seven features per candidate. Candidate generation does not use route labels. Nearest-reference-segment labels are created afterward as provisional proxy targets.
+
+The prepared cache is written locally under `data/processed/` and contains the `train.npz` and `student_test.npz` arrays. Feature order is defined by `FEATURES` in `pathsnap_real_training.py`; each observation has five candidates and seven features. The expected development split contains 80 training trips and 10 student-testing trips with disjoint IDs. Raw data and caches are excluded from Git.
 
 ## Reproduction
 
-Install the declared requirements in an isolated Python environment. After integrating preprocessing and placing only the authorized development data in the expected directories, run:
+Install the declared requirements in an isolated Python environment. With only the permitted development partitions in place, run from the repository root:
 
 ```sh
 python pathsnap_real_training.py prepare
 python pathsnap_real_training.py train
-python pathsnap_real_tune.py --root .
-python -m unittest discover -s tests -p 'test_training*.py'
+python pathsnap_real_tune.py
+python pathsnap_real_hmm.py
+python -m pytest tests/test_training_contract.py -q
 ```
 
-The trainer compares scaled logistic regression, Gaussian naive Bayes, decision tree, random forest and histogram gradient boosting. It uses five grouped folds so individual trips do not appear in both fit and validation splits. StandardScaler is inside the logistic pipeline. Training uses candidate-level binary labels. Selection uses mean training-fold macro F1; student-test metrics are reported after fitting. The frozen tuned model is saved at artifacts/official_tuning/tuned_model.joblib after a successful run, for the deployment owner. Model binaries are not included in this port; regenerate with the development caches or import verified existing artifacts separately.
+The trainer compares scaled logistic regression, Gaussian naive Bayes, decision tree, random forest, and histogram gradient boosting. It uses five grouped folds so observations from one trip do not appear in both the training and validation folds. Model selection uses mean training-fold macro F1; student-test metrics are reported after fitting. The tuned model and configuration are committed under `artifacts/official_tuning/` for inference; deployment does not need a training run.
 
-The TPE search uses 15 trials, five startup trials and seed 42. It optimises max_iter, learning_rate, max_leaf_nodes, min_samples_leaf and l2_regularization on the training folds only. The full original trial history is not available; a new run writes its own bayesian_trials.csv. The original best parameters and actual recorded results are preserved without manufacturing new trials.
+The TPE search uses 15 trials, five startup trials, and seed 42. It optimises `max_iter`, `learning_rate`, `max_leaf_nodes`, `min_samples_leaf`, and `l2_regularization` using training folds only. The original full trial history is not available, so do not claim it is included or reproduced. A fresh run writes its own trial history.
 
-## Recorded results
+## Recorded results and limits
 
 | Model | Mean CV macro F1 |
 | --- | ---: |
@@ -32,8 +35,6 @@ The TPE search uses 15 trials, five startup trials and seed 42. It optimises max
 | Histogram gradient boosting | 0.85901 |
 | Tuned histogram gradient boosting | 0.86000 |
 
-HGB was chosen by the highest baseline mean CV macro F1, not by the best student-test score. The tuned candidate accuracy was 92.01%. Top-1 proxy accuracy was 80.56% before sequence decoding. These are development proxy metrics, not verified per-fix ground truth or reserved evaluator scores. The small CV gain is descriptive, not a claim of statistical significance. Evaluation graphs and HMM/deployment integration remain separate work packages.
+HGB was selected by the highest baseline mean CV macro F1, not by the best student-test score. These are development proxy metrics, not verified per-fix ground truth or reserved-evaluator scores. The small CV gain is descriptive, not a claim of statistical significance. Review the recorded CSVs and plots under `results/` and the configurations under `artifacts/`.
 
-## Review
-
-The new tests use small synthetic inputs strictly as software fixtures and verify estimator probability outputs and trip isolation. They are not experimental metrics. Check prerequisites and run the full development pipeline before treating the imported scores as independently reproduced.
+Tests use small synthetic inputs as software fixtures; they are not experimental metrics. The full data pipeline requires the organiser-provided development data. Never use the evaluator partition to choose models, search spaces, hyperparameters, or thresholds.
